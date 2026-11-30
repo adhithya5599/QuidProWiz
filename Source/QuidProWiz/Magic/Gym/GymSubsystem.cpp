@@ -11,6 +11,7 @@
 #include "AIBroomController.h"
 #include "GoalTargetingComponent.h"
 #include "BroomDataAsset.h"
+#include "RiderAnimDataAsset.h"
 #include "DataAsset/QuaffleDataAsset.h"
 #include "DataAsset/BludgerDataAsset.h"
 #include "DataAsset/SnitchDataAsset.h"
@@ -111,6 +112,9 @@ UObject* UGymSubsystem::ResolveTarget(EGymTuningTarget Target) const
 
 	case EGymTuningTarget::GameState:
 		return World->GetGameState();
+
+	case EGymTuningTarget::PlayerRider:
+		return PlayerBroom ? PlayerBroom->GetRiderAnimData() : nullptr;
 	}
 
 	return nullptr;

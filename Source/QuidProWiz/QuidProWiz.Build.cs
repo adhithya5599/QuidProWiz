@@ -21,6 +21,7 @@ public class QuidProWiz : ModuleRules
 			"QuidProWiz/Magic/AI",
 			"QuidProWiz/Magic/Game",
 			"QuidProWiz/Magic/Gym",
+			"QuidProWiz/Magic/Animation",
 			"QuidProWiz/Magic/Effects"
 		});
 

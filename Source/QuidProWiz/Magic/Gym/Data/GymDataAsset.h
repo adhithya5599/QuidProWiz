@@ -27,6 +27,8 @@ enum class EGymTuningTarget : uint8
 	AIBroom,
 	/** The live GameState (match rules such as ScoreToWin). */
 	GameState,
+	/** The local player's URiderAnimDataAsset (rider body language). */
+	PlayerRider,
 };
 
 /** One slider: a numeric property on a target object, edited live through reflection. */
