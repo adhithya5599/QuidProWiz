@@ -247,6 +247,24 @@ FRotator ABroom::GetAimRotation() const
 	{
 		return HeldAim;
 	}
+
+	// Players: steer at the point in the middle of the screen. The camera sits above and behind
+	// the rider (and may tilt), so its rotation alone would fly slightly off what you look at.
+	const APlayerController* PlayerController = Cast<APlayerController>(Controller);
+	if (PlayerController && PlayerController->IsLocalController() && PlayerController->PlayerCameraManager
+		&& BroomData && BroomData->AimDistance > 0.f)
+	{
+		FVector ViewLocation;
+		FRotator ViewRotation;
+		PlayerController->GetPlayerViewPoint(ViewLocation, ViewRotation);
+		const FVector AimPoint = ViewLocation + ViewRotation.Vector() * BroomData->AimDistance;
+		const FVector ToAim = AimPoint - GetActorLocation();
+		if (!ToAim.IsNearlyZero())
+		{
+			return ToAim.Rotation();
+		}
+	}
+
 	return Controller ? Controller->GetControlRotation() : GetActorRotation();
 }
 
@@ -334,6 +352,9 @@ void ABroom::UpdateVisualTilt(float DeltaTime)
 	const float ClimbAngle = FMath::RadiansToDegrees(FMath::Atan2(Velocity.Z, FMath::Max(Speed2D, 1.f)));
 	const float PitchFade = FMath::Clamp(Velocity.Size() / 300.f, 0.f, 1.f);
 	const float Pitch = FMath::Clamp(ClimbAngle, -BroomData->AscendTiltAngle, BroomData->AscendTiltAngle) * PitchFade;
+
+	VisualBankAmount = TurnAmount;
+	VisualClimbAmount = BroomData->AscendTiltAngle > 0.f ? FMath::Clamp(Pitch / BroomData->AscendTiltAngle, -1.f, 1.f) : 0.f;
 
 	const FRotator Target(Pitch, 0.f, TurnAmount * BroomData->BankAngle);
 	VisualPivot->SetRelativeRotation(FMath::RInterpTo(VisualPivot->GetRelativeRotation(), Target, DeltaTime, BroomData->BankInterpSpeed));

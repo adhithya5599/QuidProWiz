@@ -157,9 +157,29 @@ FRotator UBroomMovementComponent::ComputeOrientToMovementRotation(const FRotator
 		{
 			return FRotator(0.f, Input2D.Rotation().Yaw, 0.f);
 		}
+		return FRotator(0.f, CurrentRotation.Yaw, 0.f);
+	}
+
+	// Hovering: turn to face where the rider is looking, so the camera and broom stay connected.
+	// The control rotation travels with each move, so this is predicted like the rest.
+	if (const AController* Controller = CharacterOwner ? CharacterOwner->GetController() : nullptr)
+	{
+		return FRotator(0.f, Controller->GetControlRotation().Yaw, 0.f);
 	}
 
 	return FRotator(0.f, CurrentRotation.Yaw, 0.f);
+}
+
+FRotator UBroomMovementComponent::GetDeltaRotation(float DeltaTime) const
+{
+	// Slow turning in place when hovering; fast tracking of the flight direction when moving.
+	const ABroom* Broom = GetBroomOwner();
+	const UBroomDataAsset* Data = Broom ? Broom->GetBroomData() : nullptr;
+	if (Data && FVector(Velocity.X, Velocity.Y, 0.f).Size() <= BroomFlight::FaceVelocitySpeed)
+	{
+		return FRotator(0.f, Data->HoverTurnRate * DeltaTime, 0.f);
+	}
+	return Super::GetDeltaRotation(DeltaTime);
 }
 
 void UBroomMovementComponent::InitializeComponent()

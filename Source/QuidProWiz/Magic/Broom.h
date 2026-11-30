@@ -16,6 +16,7 @@ struct FInputActionValue;
 class USkeletalMeshComponent;
 class UCameraShakeBase;
 class UBroomDataAsset;
+class URiderAnimDataAsset;
 class UBroomMovementComponent;
 class USoundManager;
 class AQuaffle;
@@ -87,6 +88,10 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Broom|Data")
 	TObjectPtr<UBroomDataAsset> BroomData;
 
+	/** Rider body language: leaning into turns, tucking at speed, looking where it turns. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Broom|Data")
+	TObjectPtr<URiderAnimDataAsset> RiderAnimData;
+
 	/** Side this broom plays for. Players default to Team A; AI controllers assign their own. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Replicated, Category = "Broom|Team")
 	EGoalTeam Team = EGoalTeam::TeamA;
@@ -157,6 +162,15 @@ public:
 	FRotator GetAimRotation() const;
 
 	bool IsFreeLooking() const { return bFreeLook; }
+
+	/** How hard the broom is turning, -1 (left) to 1 (right); from observed motion, same on every machine. */
+	float GetBankAmount() const { return VisualBankAmount; }
+
+	/** Climb (+) or dive (-), -1 to 1; from observed motion. */
+	float GetClimbAmount() const { return VisualClimbAmount; }
+
+	/** Tuning for the rider's body language (lean, tuck, look); may be null. */
+	URiderAnimDataAsset* GetRiderAnimData() const { return RiderAnimData; }
 
 	/** Picks up the nearest free Quaffle in range (asks the server when called on a client). */
 	void PerformPickupQuaffle();
@@ -286,6 +300,8 @@ private:
 	float CurrentTurnInput = 0.f;
 	float CurrentAscendInput = 0.f;
 	float LastVisualYaw = 0.f;
+	float VisualBankAmount = 0.f;
+	float VisualClimbAmount = 0.f;
 	FTransform InitialRiderTransform;
 
 	/** Course held while free looking (and while the camera swings back afterwards). */

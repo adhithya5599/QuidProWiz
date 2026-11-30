@@ -6,6 +6,11 @@
 #include "BroomDataAsset.h"
 #include "Quaffle.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "BroomRiderAnimInstance.h"
+#include "RiderAnimDataAsset.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Engine/SkeletalMesh.h"
+#include "Animation/AnimSequenceBase.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -214,12 +219,97 @@ void FQuidditchBroomSpec::Define()
 				FMath::Abs(FMath::FindDeltaAngleDegrees(Broom->GetController()->GetControlRotation().Yaw, 0.f)) < 5.f);
 		});
 
+		It("turns to face where the rider looks while hovering", [this]()
+		{
+			Aim(FRotator(0.f, 120.f, 0.f));
+			TestWorld->Tick(1.f);
+
+			const float Yaw = Broom->GetActorRotation().Yaw;
+			AddInfo(FString::Printf(TEXT("Hovering broom yaw after looking to 120: %.1f"), Yaw));
+			TestTrue(TEXT("Faces the look direction"), FMath::Abs(FMath::FindDeltaAngleDegrees(Yaw, 120.f)) < 3.f);
+			TestTrue(TEXT("Didn't move"), Broom->GetActorLocation().Size() < 1.f);
+		});
+
 		It("doesn't fly while stunned", [this]()
 		{
 			Broom->ApplyStun(5.f, 0.f);
 			FlyFor(1.f, 1.f);
 
 			TestTrue(TEXT("Stayed put"), Broom->GetActorLocation().Size() < 1.f);
+		});
+	});
+
+	Describe("Rider body language", [this]()
+	{
+		It("leans into turns and looks where it is going", [this]()
+		{
+			const URiderAnimDataAsset& Data = *GetDefault<URiderAnimDataAsset>();
+			FRiderMotion Right;
+			Right.Bank = 1.f;
+			Right.SpeedFraction = 1.f;
+			const FRiderPoseTargets Targets = UBroomRiderAnimInstance::ComputeTargets(Data, Right);
+
+			TestTrue(TEXT("Body rolls right"), Targets.Body.Roll > 10.f);
+			TestTrue(TEXT("Head looks right"), Targets.Head.Yaw > 10.f);
+
+			FRiderMotion Left = Right;
+			Left.Bank = -1.f;
+			TestTrue(TEXT("Mirrors for a left turn"), UBroomRiderAnimInstance::ComputeTargets(Data, Left).Body.Roll < -10.f);
+		});
+
+		It("leans back to climb, forward to dive, tucks at boost and sits up to brake", [this]()
+		{
+			const URiderAnimDataAsset& Data = *GetDefault<URiderAnimDataAsset>();
+			FRiderMotion Cruise;
+			Cruise.SpeedFraction = 1.f;
+			const float CruisePitch = UBroomRiderAnimInstance::ComputeTargets(Data, Cruise).Body.Pitch;
+
+			FRiderMotion Climb = Cruise;   Climb.Climb = 1.f;
+			FRiderMotion Dive = Cruise;    Dive.Climb = -1.f;
+			FRiderMotion Boost = Cruise;   Boost.BoostFraction = 1.f;
+			FRiderMotion Brake = Cruise;   Brake.BrakeFraction = 1.f;
+
+			TestTrue(TEXT("Climbing leans back"), UBroomRiderAnimInstance::ComputeTargets(Data, Climb).Body.Pitch > CruisePitch + 5.f);
+			TestTrue(TEXT("Diving leans forward"), UBroomRiderAnimInstance::ComputeTargets(Data, Dive).Body.Pitch < CruisePitch - 5.f);
+			TestTrue(TEXT("Boosting tucks low"), UBroomRiderAnimInstance::ComputeTargets(Data, Boost).Body.Pitch < CruisePitch - 5.f);
+			TestTrue(TEXT("Braking sits up"), UBroomRiderAnimInstance::ComputeTargets(Data, Brake).Body.Pitch > CruisePitch + 5.f);
+			TestTrue(TEXT("Head stays roughly level while tucked"),
+				UBroomRiderAnimInstance::ComputeTargets(Data, Boost).Head.Pitch > 0.f);
+		});
+
+		It("bends the real mannequin into a right turn", [this]()
+		{
+			USkeletalMesh* Manny = LoadObject<USkeletalMesh>(nullptr, TEXT("/Game/Characters/Mannequins/Meshes/SKM_Manny_Simple.SKM_Manny_Simple"));
+			UAnimSequenceBase* Piloting = LoadObject<UAnimSequenceBase>(nullptr, TEXT("/Game/Quidditch/Animations/Piloting/Anim_Piloting.Anim_Piloting"));
+			if (!TestNotNull(TEXT("Mannequin"), Manny) || !TestNotNull(TEXT("Piloting animation"), Piloting)) return;
+
+			URiderAnimDataAsset* RiderData = NewObject<URiderAnimDataAsset>();
+			RiderData->PilotingAnimation = Piloting;
+			FQuidditchTestWorld::SetObjectProperty(Broom, TEXT("RiderAnimData"), RiderData);
+
+			USkeletalMeshComponent* Rider = Broom->GetRiderMesh();
+			Rider->SetRelativeRotation(FRotator(0.f, -90.f, 0.f)); // as in BP_Broom: the mannequin faces +Y
+			Rider->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+			Rider->SetSkeletalMeshAsset(Manny);
+			Rider->SetAnimInstanceClass(UBroomRiderAnimInstance::StaticClass());
+			TestWorld->Possess(Broom);
+
+			// Head relative to the hips, in the broom's leaning frame (so only the rider's own lean counts).
+			auto HeadOffsetRight = [this, Rider]()
+			{
+				const FVector Offset = Rider->GetBoneLocation(TEXT("head")) - Rider->GetBoneLocation(TEXT("pelvis"));
+				return Broom->GetVisualPivot()->GetComponentTransform().InverseTransformVectorNoScale(Offset).Y;
+			};
+
+			FlyFor(2.f, 1.f);
+			const float Straight = HeadOffsetRight();
+
+			Aim(FRotator(0.f, 90.f, 0.f));
+			FlyFor(0.4f, 1.f);
+			const float Turning = HeadOffsetRight();
+
+			AddInfo(FString::Printf(TEXT("Head offset to the right of the hips: %.1f cm straight, %.1f cm turning right"), Straight, Turning));
+			TestTrue(TEXT("Leaning into the turn"), Turning > Straight + 5.f);
 		});
 	});
 

@@ -86,6 +86,18 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Broom|Steering", meta = (ClampMin = "0"))
 	float FreeLookReturnSpeed = 8.f;
 
+	/**
+	 * Players steer toward the point this far out along the centre of the screen, so the broom
+	 * goes exactly where the camera looks (the camera sits above and behind the rider).
+	 * 0 = steer along the camera's rotation instead.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Broom|Steering", meta = (ClampMin = "0"))
+	float AimDistance = 3000.f;
+
+	/** When hovering or slow, the rider turns to face the camera at this rate (deg/s). */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Broom|Steering", meta = (ClampMin = "0"))
+	float HoverTurnRate = 300.f;
+
 	// --- Look and feel --------------------------------------------------------------------------
 
 	/** Roll into turns (degrees at full turn rate). */
