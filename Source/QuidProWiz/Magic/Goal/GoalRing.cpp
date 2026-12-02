@@ -65,6 +65,11 @@ void AGoalRing::BeginPlay()
 		ScoreVolume->SetBoxExtent(FVector(GoalDataAsset->ScoreVolumeExtent));
 	}
 
+	if (RingMesh)
+	{
+		BaseRingScale = RingMesh->GetRelativeScale3D();
+	}
+
 	ApplyIdleMaterial();
 }
 
@@ -154,8 +159,9 @@ void AGoalRing::UpdatePulse(float DeltaTime)
 
 	PulseTimer += DeltaTime * GoalDataAsset->HighlightPulseSpeed;
 	const float PulseValue = (FMath::Sin(PulseTimer) + 1.f) * 0.5f;
-	const float NewScale = 1.f + PulseValue * GoalDataAsset->HighlightPulseIntensity;
-	RingMesh->SetRelativeScale3D(FVector(NewScale));
+	// Relative to the authored scale: the ring mesh is modelled small and scaled up in the Blueprint.
+	const float PulseScale = 1.f + PulseValue * GoalDataAsset->HighlightPulseIntensity;
+	RingMesh->SetRelativeScale3D(BaseRingScale * PulseScale);
 }
 
 void AGoalRing::ResetAfterScoreFlash()
@@ -193,7 +199,7 @@ void AGoalRing::SetLocallyHighlighted(bool bHighlighted)
 
 	if (!bHighlighted && RingMesh)
 	{
-		RingMesh->SetRelativeScale3D(FVector::OneVector);
+		RingMesh->SetRelativeScale3D(BaseRingScale);
 	}
 
 	// Don't stomp an in-progress score flash; it restores the idle material when it ends.

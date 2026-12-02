@@ -100,5 +100,8 @@ private:
 
 	bool bLocallyHighlighted = false;
 	float PulseTimer = 0.f;
+
+	/** The ring mesh's authored scale; the highlight pulse scales relative to it. */
+	FVector BaseRingScale = FVector::OneVector;
 	FTimerHandle ScoreFlashTimerHandle;
 };
