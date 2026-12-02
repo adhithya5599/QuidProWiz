@@ -268,6 +268,13 @@ FRotator ABroom::GetAimRotation() const
 	return Controller ? Controller->GetControlRotation() : GetActorRotation();
 }
 
+float ABroom::ClampAimYawToHeading(float AimYaw, float HeadingYaw, float MaxYawOffset)
+{
+	if (MaxYawOffset >= 180.f) return AimYaw;
+	const float Offset = FRotator::NormalizeAxis(AimYaw - HeadingYaw);
+	return FRotator::NormalizeAxis(HeadingYaw + FMath::Clamp(Offset, -MaxYawOffset, MaxYawOffset));
+}
+
 void ABroom::UpdateSteering(float DeltaTime)
 {
 	if (!BroomData || !Controller || !IsLocallyControlled()) return;
@@ -290,6 +297,19 @@ void ABroom::UpdateSteering(float DeltaTime)
 		{
 			FRotator ControlRotation = Controller->GetControlRotation();
 			ControlRotation.Yaw += YawDelta;
+			Controller->SetControlRotation(ControlRotation);
+		}
+	}
+
+	// Players can't swing the camera round in front of the rider: the aim stays in a cone around the
+	// heading, and pushing past its edge keeps the broom turning toward it instead.
+	if (!bFreeLook && !bReturningFromFreeLook && Cast<APlayerController>(Controller))
+	{
+		FRotator ControlRotation = Controller->GetControlRotation();
+		const float ClampedYaw = ClampAimYawToHeading(ControlRotation.Yaw, GetActorRotation().Yaw, BroomData->MaxAimYawOffset);
+		if (!FMath::IsNearlyEqual(FRotator::NormalizeAxis(ClampedYaw - ControlRotation.Yaw), 0.f, 0.01f))
+		{
+			ControlRotation.Yaw = ClampedYaw;
 			Controller->SetControlRotation(ControlRotation);
 		}
 	}

@@ -102,4 +102,27 @@ public:
 	/** How quickly the body follows the motion (higher = snappier). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rider|Feel", meta = (ClampMin = "0"))
 	float Responsiveness = 6.f;
+
+	/**
+	 * Reaching out, catching the Quaffle and bringing it up ready to throw. Plays on the arm below
+	 * GrabArmRoot when the rider takes the ball, and holds its last frame while carrying.
+	 * Built in Blender from the piloting pose (Tools/Blender/assets/Anim_QuaffleGrab.py).
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rider|Quaffle Grab")
+	TObjectPtr<UAnimSequenceBase> GrabAnimation;
+
+	/** The grab replaces this bone and everything below it; the rest of the body keeps piloting. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rider|Quaffle Grab")
+	FName GrabArmRoot = TEXT("clavicle_l");
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rider|Quaffle Grab", meta = (ClampMin = "0"))
+	float GrabPlayRate = 1.f;
+
+	/** Seconds to hand the arm over to the grab (its first frame is the piloting pose, so this can be short). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rider|Quaffle Grab", meta = (ClampMin = "0"))
+	float GrabBlendIn = 0.08f;
+
+	/** Seconds to settle the arm back onto the broom after the ball is thrown or lost. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rider|Quaffle Grab", meta = (ClampMin = "0"))
+	float GrabBlendOut = 0.3f;
 };

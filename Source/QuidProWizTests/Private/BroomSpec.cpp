@@ -239,6 +239,35 @@ void FQuidditchBroomSpec::Define()
 		});
 	});
 
+	Describe("Steering cone (camera can't swing in front of the rider)", [this]()
+	{
+		It("keeps the aim within the cone around the heading", [this]()
+		{
+			TestEqual(TEXT("Inside the cone: unchanged"), ABroom::ClampAimYawToHeading(40.f, 0.f, 70.f), 40.f);
+			TestEqual(TEXT("Past the right edge: held at the edge"), ABroom::ClampAimYawToHeading(150.f, 0.f, 70.f), 70.f);
+			TestEqual(TEXT("Past the left edge: held at the edge"), ABroom::ClampAimYawToHeading(-120.f, 0.f, 70.f), -70.f);
+			// Looking straight back at the rider's face is the case that used to turn W into "back".
+			const float Behind = ABroom::ClampAimYawToHeading(180.f, 0.f, 70.f);
+			TestTrue(TEXT("Looking straight back is pulled to the cone's edge"), FMath::IsNearlyEqual(FMath::Abs(Behind), 70.f));
+		});
+
+		It("measures the cone from the heading across the +/-180 wrap", [this]()
+		{
+			TestEqual(TEXT("Heading 170, aim -170 is 20 degrees right"), ABroom::ClampAimYawToHeading(-170.f, 170.f, 70.f), -170.f);
+			TestEqual(TEXT("Heading 170, aim 0 is clamped to 100"), ABroom::ClampAimYawToHeading(0.f, 170.f, 70.f), 100.f);
+		});
+
+		It("has no limit at 180", [this]()
+		{
+			TestEqual(TEXT("Unlimited"), ABroom::ClampAimYawToHeading(175.f, 0.f, 180.f), 175.f);
+		});
+
+		It("defaults to a cone narrower than looking back", [this]()
+		{
+			TestTrue(TEXT("Default cone keeps the camera behind the rider"), Defaults->MaxAimYawOffset < 90.f);
+		});
+	});
+
 	Describe("Rider body language", [this]()
 	{
 		It("leans into turns and looks where it is going", [this]()
@@ -310,6 +339,79 @@ void FQuidditchBroomSpec::Define()
 
 			AddInfo(FString::Printf(TEXT("Head offset to the right of the hips: %.1f cm straight, %.1f cm turning right"), Straight, Turning));
 			TestTrue(TEXT("Leaning into the turn"), Turning > Straight + 5.f);
+		});
+	});
+
+	Describe("Quaffle grab", [this]()
+	{
+		It("starts from the reach, holds the last frame while carrying and blends out on release", [this]()
+		{
+			URiderAnimDataAsset* Data = NewObject<URiderAnimDataAsset>();
+			Data->GrabBlendIn = 0.1f;
+			Data->GrabBlendOut = 0.3f;
+			constexpr float Length = 0.8f;
+			FRiderGrab Grab;
+
+			UBroomRiderAnimInstance::AdvanceGrab(*Data, Length, true, 0.05f, Grab);
+			TestEqual(TEXT("Starts from the top"), Grab.Time, 0.05f, 0.001f);
+			TestEqual(TEXT("Half blended in"), Grab.Weight, 0.5f, 0.01f);
+
+			for (int32 Step = 0; Step < 40; ++Step) UBroomRiderAnimInstance::AdvanceGrab(*Data, Length, true, 0.05f, Grab);
+			TestEqual(TEXT("Holds the carry pose"), Grab.Time, Length, 0.001f);
+			TestEqual(TEXT("Fully on the arm"), Grab.Weight, 1.f, 0.001f);
+
+			UBroomRiderAnimInstance::AdvanceGrab(*Data, Length, false, 0.15f, Grab);
+			TestEqual(TEXT("Frozen while letting go"), Grab.Time, Length, 0.001f);
+			TestEqual(TEXT("Halfway back to piloting"), Grab.Weight, 0.5f, 0.01f);
+			UBroomRiderAnimInstance::AdvanceGrab(*Data, Length, false, 0.2f, Grab);
+			TestEqual(TEXT("Back on the broom"), Grab.Weight, 0.f, 0.001f);
+
+			UBroomRiderAnimInstance::AdvanceGrab(*Data, Length, true, 0.01f, Grab);
+			TestEqual(TEXT("The next catch starts from the reach again"), Grab.Time, 0.01f, 0.001f);
+		});
+
+		It("lifts the real mannequin's left hand to carry the ball and puts it back after", [this]()
+		{
+			USkeletalMesh* Manny = LoadObject<USkeletalMesh>(nullptr, TEXT("/Game/Characters/Mannequins/Meshes/SKM_Manny_Simple.SKM_Manny_Simple"));
+			UAnimSequenceBase* Piloting = LoadObject<UAnimSequenceBase>(nullptr, TEXT("/Game/Quidditch/Animations/Piloting/Anim_Piloting.Anim_Piloting"));
+			UAnimSequenceBase* GrabAnim = LoadObject<UAnimSequenceBase>(nullptr, TEXT("/Game/Quidditch/Animations/Rider/Anim_QuaffleGrab.Anim_QuaffleGrab"));
+			if (!TestNotNull(TEXT("Mannequin"), Manny) || !TestNotNull(TEXT("Piloting animation"), Piloting)
+				|| !TestNotNull(TEXT("Grab animation"), GrabAnim)) return;
+
+			URiderAnimDataAsset* RiderData = NewObject<URiderAnimDataAsset>();
+			RiderData->PilotingAnimation = Piloting;
+			RiderData->GrabAnimation = GrabAnim;
+			FQuidditchTestWorld::SetObjectProperty(Broom, TEXT("RiderAnimData"), RiderData);
+
+			USkeletalMeshComponent* Rider = Broom->GetRiderMesh();
+			Rider->SetRelativeRotation(FRotator(0.f, -90.f, 0.f));
+			Rider->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+			Rider->SetSkeletalMeshAsset(Manny);
+			Rider->SetAnimInstanceClass(UBroomRiderAnimInstance::StaticClass());
+			TestWorld->Possess(Broom);
+
+			auto HandAboveHips = [Rider]()
+			{
+				return (Rider->GetBoneLocation(TEXT("hand_l")) - Rider->GetBoneLocation(TEXT("pelvis"))).Z;
+			};
+
+			FlyFor(1.f, 0.f);
+			const float Resting = HandAboveHips();
+
+			TestWorld->SpawnQuaffle(Broom->GetActorLocation() + Broom->GetActorForwardVector() * 100.f);
+			Broom->PerformPickupQuaffle();
+			if (!TestTrue(TEXT("Holding the Quaffle"), Broom->IsHoldingQuaffle())) return;
+			FlyFor(1.2f, 0.f);
+			const float Carrying = HandAboveHips();
+
+			Broom->DropQuaffle();
+			FlyFor(1.f, 0.f);
+			const float Released = HandAboveHips();
+
+			AddInfo(FString::Printf(TEXT("Left hand above the hips: %.1f cm resting, %.1f cm carrying, %.1f cm after letting go"),
+				Resting, Carrying, Released));
+			TestTrue(TEXT("Hand comes up to carry the ball"), Carrying > Resting + 15.f);
+			TestTrue(TEXT("Hand goes back to the broom"), FMath::Abs(Released - Resting) < 10.f);
 		});
 	});
 

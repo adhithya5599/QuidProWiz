@@ -38,6 +38,27 @@ FRiderPoseTargets UBroomRiderAnimInstance::ComputeTargets(const URiderAnimDataAs
 	return Targets;
 }
 
+void UBroomRiderAnimInstance::AdvanceGrab(const URiderAnimDataAsset& Data, float GrabLength, bool bHolding,
+	float DeltaSeconds, FRiderGrab& Grab)
+{
+	if (bHolding && !Grab.bHolding)
+	{
+		Grab.Time = 0.f; // every catch starts from the reach
+	}
+	Grab.bHolding = bHolding;
+
+	if (bHolding)
+	{
+		Grab.Time = FMath::Min(Grab.Time + DeltaSeconds * FMath::Max(Data.GrabPlayRate, 0.f), FMath::Max(GrabLength, 0.f));
+	}
+
+	const float Target = bHolding ? 1.f : 0.f;
+	const float BlendTime = bHolding ? Data.GrabBlendIn : Data.GrabBlendOut;
+	Grab.Weight = BlendTime > UE_SMALL_NUMBER
+		? FMath::FInterpConstantTo(Grab.Weight, Target, DeltaSeconds, 1.f / BlendTime)
+		: Target;
+}
+
 // --- Game thread -----------------------------------------------------------------------------
 
 const URiderAnimDataAsset& UBroomRiderAnimInstance::GetData() const
@@ -92,6 +113,10 @@ void UBroomRiderAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	const FRiderPoseTargets Targets = ComputeTargets(Data, Motion);
 	BodyLean = FMath::RInterpTo(BodyLean, Targets.Body, DeltaSeconds, Data.Responsiveness);
 	HeadLean = FMath::RInterpTo(HeadLean, Targets.Head, DeltaSeconds, Data.Responsiveness);
+
+	// HeldQuaffle replicates, so remote riders reach for the ball too.
+	const float GrabLength = Data.GrabAnimation ? Data.GrabAnimation->GetPlayLength() : 0.f;
+	AdvanceGrab(Data, GrabLength, Broom && Broom->IsHoldingQuaffle() && Data.GrabAnimation, DeltaSeconds, Grab);
 }
 
 FAnimInstanceProxy* UBroomRiderAnimInstance::CreateAnimInstanceProxy()
@@ -121,6 +146,9 @@ void FBroomRiderAnimInstanceProxy::PreUpdate(UAnimInstance* InAnimInstance, floa
 		BodyLean = Rider->BodyLean;
 		HeadLean = Rider->HeadLean;
 		MeshInBroom = Rider->MeshInBroom;
+		GrabAnimation = Data.GrabAnimation;
+		GrabArmRoot = Data.GrabArmRoot;
+		Grab = Rider->Grab;
 	}
 }
 
@@ -147,9 +175,38 @@ bool FBroomRiderAnimInstanceProxy::Evaluate(FPoseContext& Output)
 		Output.ResetToRefPose();
 	}
 
+	ApplyGrab(Output);
 	ApplyLean(Output.Pose, BodyBones, BodyLean);
 	ApplyLean(Output.Pose, HeadBones, HeadLean);
 	return true; // pose produced in C++; no anim graph needed
+}
+
+void FBroomRiderAnimInstanceProxy::ApplyGrab(FPoseContext& Output) const
+{
+	if (!GrabAnimation || Grab.Weight <= UE_KINDA_SMALL_NUMBER) return;
+
+	const FBoneContainer& Container = Output.Pose.GetBoneContainer();
+	const int32 RootMeshIndex = Container.GetPoseBoneIndexForBoneName(GrabArmRoot);
+	if (RootMeshIndex == INDEX_NONE) return;
+	const FCompactPoseBoneIndex ArmRoot = Container.MakeCompactPoseIndex(FMeshPoseBoneIndex(RootMeshIndex));
+	if (ArmRoot == INDEX_NONE) return;
+
+	FPoseContext GrabPose(Output);
+	FAnimationPoseData GrabData(GrabPose);
+	GrabAnimation->GetAnimationPose(GrabData, FAnimExtractContext(static_cast<double>(Grab.Time), false));
+
+	// Compact indices are parent-first, so one pass marks the whole branch under the arm root.
+	const int32 NumBones = Output.Pose.GetNumBones();
+	TBitArray<TInlineAllocator<8>> InArm(false, NumBones);
+	InArm[ArmRoot.GetInt()] = true;
+	for (int32 Index = ArmRoot.GetInt(); Index < NumBones; ++Index)
+	{
+		const FCompactPoseBoneIndex Bone(Index);
+		const FCompactPoseBoneIndex Parent = Container.GetParentBoneIndex(Bone);
+		if (Index != ArmRoot.GetInt() && (Parent == INDEX_NONE || !InArm[Parent.GetInt()])) continue;
+		InArm[Index] = true;
+		Output.Pose[Bone].BlendWith(GrabPose.Pose[Bone], Grab.Weight);
+	}
 }
 
 void FBroomRiderAnimInstanceProxy::ApplyLean(FCompactPose& Pose, const TArray<FRiderBoneWeight>& Bones, const FRotator& Lean) const

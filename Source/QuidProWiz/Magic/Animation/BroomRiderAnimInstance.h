@@ -35,6 +35,16 @@ struct FRiderPoseTargets
 	FRotator Head = FRotator::ZeroRotator;
 };
 
+/** Where the arm is in the Quaffle grab. */
+struct FRiderGrab
+{
+	/** Seconds into the grab animation (held at the end while carrying, and while letting go). */
+	float Time = 0.f;
+	/** 0 = the piloting arm, 1 = the grab arm. */
+	float Weight = 0.f;
+	bool bHolding = false;
+};
+
 /** Plays the base animation and layers the leans on top. Runs on the animation worker thread. */
 struct FBroomRiderAnimInstanceProxy : public FAnimInstanceProxy
 {
@@ -59,6 +69,12 @@ private:
 	/** Rotation of the rider mesh within the broom's frame (the mannequin faces +Y). */
 	FQuat MeshInBroom = FQuat::Identity;
 
+	TObjectPtr<UAnimSequenceBase> GrabAnimation = nullptr;
+	FName GrabArmRoot;
+	FRiderGrab Grab;
+
+	/** Blends the grab animation over the arm branch, in local space, so the arm follows the body. */
+	void ApplyGrab(FPoseContext& Output) const;
 	void ApplyLean(FCompactPose& Pose, const TArray<FRiderBoneWeight>& Bones, const FRotator& Lean) const;
 };
 
@@ -80,10 +96,17 @@ public:
 	/** The leans for a given motion and tuning (pure; used by the anim update and by tests). */
 	static FRiderPoseTargets ComputeTargets(const URiderAnimDataAsset& Data, const FRiderMotion& Motion);
 
+	/**
+	 * Steps the grab (pure; used by the anim update and by tests). Taking the ball starts the
+	 * animation from the top and blends it in; letting go freezes it and blends back to piloting.
+	 */
+	static void AdvanceGrab(const URiderAnimDataAsset& Data, float GrabLength, bool bHolding, float DeltaSeconds, FRiderGrab& Grab);
+
 	const URiderAnimDataAsset& GetData() const;
 	const FRotator& GetBodyLean() const { return BodyLean; }
 	const FRotator& GetHeadLean() const { return HeadLean; }
 	FQuat GetMeshInBroom() const { return MeshInBroom; }
+	const FRiderGrab& GetGrab() const { return Grab; }
 
 protected:
 
@@ -98,6 +121,7 @@ private:
 	FRotator BodyLean = FRotator::ZeroRotator;
 	FRotator HeadLean = FRotator::ZeroRotator;
 	FQuat MeshInBroom = FQuat::Identity;
+	FRiderGrab Grab;
 	float LastSpeed = 0.f;
 	float SmoothedBrake = 0.f;
 	float ElapsedTime = 0.f;

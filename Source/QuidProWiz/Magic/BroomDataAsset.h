@@ -82,6 +82,14 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Broom|Steering", meta = (ClampMin = "0", ClampMax = "89"))
 	float MaxAimPitch = 70.f;
 
+	/**
+	 * Players: the camera (and so the aim) stays within this many degrees either side of the way the
+	 * broom faces. Moving the mouse further turns the broom instead of swinging the camera round in
+	 * front, so forward always flies forward. Free look ignores it. 180 = no limit.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Broom|Steering", meta = (ClampMin = "10", ClampMax = "180"))
+	float MaxAimYawOffset = 70.f;
+
 	/** How fast the camera swings back behind the broom when free look ends. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Broom|Steering", meta = (ClampMin = "0"))
 	float FreeLookReturnSpeed = 8.f;
