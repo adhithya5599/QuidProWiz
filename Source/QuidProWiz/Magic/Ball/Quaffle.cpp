@@ -28,7 +28,10 @@ const FQuaffleStateBase& FQuaffleStateBase::Get(EQuaffleState State)
 
 AQuaffle::AQuaffle()
 {
-	PrimaryActorTick.bCanEverTick = false;
+	// Ticks only during the catch glide, after animation so it chases this frame's hand.
+	PrimaryActorTick.bCanEverTick = true;
+	PrimaryActorTick.bStartWithTickEnabled = false;
+	PrimaryActorTick.TickGroup = TG_PostUpdateWork;
 
 	CollisionComponent->SetCollisionResponseToChannel(ECC_Camera, ECR_Ignore);
 
@@ -58,6 +61,7 @@ void AQuaffle::BeginPlay()
 {
 	Super::BeginPlay();
 
+	MeshRestLocation = BallMesh->GetRelativeLocation();
 	ApplyFlightTuning();
 
 	if (QuaffleData)
@@ -122,6 +126,16 @@ void AQuaffle::ApplyStateEffects()
 	CollisionComponent->SetCollisionEnabled(bPossessed ? ECollisionEnabled::NoCollision
 		: ECollisionEnabled::QueryAndPhysics);
 
+	// On the server this runs before the ball is attached, so the glide starts where it was caught.
+	if (bPossessed)
+	{
+		BeginCatchGlide();
+	}
+	else
+	{
+		EndCatchGlide();
+	}
+
 	if (!TrailEffect) return;
 
 	if (QuaffleState == EQuaffleState::Thrown && TrailEffect->GetAsset())
@@ -132,6 +146,56 @@ void AQuaffle::ApplyStateEffects()
 	{
 		TrailEffect->Deactivate();
 	}
+}
+
+FVector AQuaffle::CatchGlideLocation(const FVector& From, const FVector& To, float Alpha)
+{
+	const float T = FMath::Clamp(Alpha, 0.f, 1.f);
+	return FMath::Lerp(From, To, T * T * (3.f - 2.f * T));
+}
+
+void AQuaffle::BeginCatchGlide()
+{
+	GlideDuration = QuaffleData ? QuaffleData->CatchGlideTime : 0.f;
+	if (GlideDuration <= UE_KINDA_SMALL_NUMBER || !BallMesh)
+	{
+		EndCatchGlide();
+		return;
+	}
+
+	GlideStart = BallMesh->GetComponentLocation();
+	GlideElapsed = 0.f;
+	bGlidingIntoHand = true;
+	SetActorTickEnabled(true);
+}
+
+void AQuaffle::EndCatchGlide()
+{
+	if (BallMesh && bGlidingIntoHand)
+	{
+		BallMesh->SetRelativeLocation(MeshRestLocation);
+	}
+	bGlidingIntoHand = false;
+	SetActorTickEnabled(false);
+}
+
+void AQuaffle::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+
+	if (!bGlidingIntoHand) return;
+
+	GlideElapsed += DeltaSeconds;
+	const float Alpha = GlideElapsed / GlideDuration;
+	if (Alpha >= 1.f)
+	{
+		EndCatchGlide();
+		return;
+	}
+
+	// The target is where the mesh sits in the hand this frame, so the ball meets the moving hand.
+	const FVector InHand = GetRootComponent()->GetComponentTransform().TransformPosition(MeshRestLocation);
+	BallMesh->SetWorldLocation(CatchGlideLocation(GlideStart, InHand, Alpha));
 }
 
 void AQuaffle::PickUp(AActor* PlayerActor)

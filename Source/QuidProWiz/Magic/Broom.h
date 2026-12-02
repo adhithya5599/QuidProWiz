@@ -161,6 +161,12 @@ public:
 	/** Where the broom is steering: the controller's rotation, or the held course during free look. */
 	FRotator GetAimRotation() const;
 
+	/**
+	 * Keeps an aim yaw within MaxYawOffset degrees either side of the broom's heading, so the camera
+	 * can't swing round in front of the rider and turn "forward" into "back". 180 = no limit.
+	 */
+	static float ClampAimYawToHeading(float AimYaw, float HeadingYaw, float MaxYawOffset);
+
 	bool IsFreeLooking() const { return bFreeLook; }
 
 	/** How hard the broom is turning, -1 (left) to 1 (right); from observed motion, same on every machine. */
@@ -252,7 +258,7 @@ protected:
 	void AttemptPickupQuaffle();
 	void ThrowQuaffle();
 
-	/** Local: smoothed keyboard turning and the camera's swing back after free look. */
+	/** Local: smoothed keyboard turning, the steering cone, and the camera's swing back after free look. */
 	virtual void UpdateSteering(float DeltaTime);
 
 	/** Local: camera distance, lag and field of view from speed and boost. */

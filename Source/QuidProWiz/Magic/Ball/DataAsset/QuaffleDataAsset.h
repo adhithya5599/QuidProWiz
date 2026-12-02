@@ -53,6 +53,13 @@ public:
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Quaffle|Attachment")
 	FRotator HeldRotationOffset = FRotator::ZeroRotator;
 
+	/**
+	 * Seconds for the ball to fly into the catching hand after a pickup (purely visual: it is
+	 * held from the moment it is taken). Matches the catch in the rider's grab animation. 0 = snap.
+	 */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Quaffle|Attachment", meta = (ClampMin = "0"))
+	float CatchGlideTime = 0.3f;
+
 	/** Optional Niagara trail shown while the Quaffle is in flight. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Quaffle|VFX")
 	TObjectPtr<UNiagaraSystem> ThrowTrailEffect = nullptr;

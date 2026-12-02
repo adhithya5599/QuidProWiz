@@ -31,6 +31,29 @@ void FQuidditchQuaffleSpec::Define()
 			TestEqual(TEXT("State"), Quaffle->GetCurrentStateName(), FString(TEXT("Possessed")));
 		});
 
+		It("glides into the hand on an eased path that ends exactly in the hand", [this]()
+		{
+			const FVector From(0.f, 0.f, 0.f);
+			const FVector To(100.f, 0.f, 0.f);
+			TestEqual(TEXT("Starts where it was caught"), AQuaffle::CatchGlideLocation(From, To, 0.f), From);
+			TestEqual(TEXT("Halfway at the halfway point"), AQuaffle::CatchGlideLocation(From, To, 0.5f).X, 50.0, 0.01);
+			TestTrue(TEXT("Eases in"), AQuaffle::CatchGlideLocation(From, To, 0.1f).X < 10.f);
+			TestEqual(TEXT("Ends in the hand"), AQuaffle::CatchGlideLocation(From, To, 1.f), To);
+			TestEqual(TEXT("Never overshoots"), AQuaffle::CatchGlideLocation(From, To, 2.f), To);
+		});
+
+		It("is held straight away and stops gliding when thrown or dropped", [this]()
+		{
+			ABroom* Broom = TestWorld->SpawnBroom(FVector::ZeroVector);
+			AQuaffle* Quaffle = TestWorld->SpawnQuaffle(FVector(150.f, 0.f, 0.f));
+
+			Broom->PerformPickupQuaffle();
+			TestTrue(TEXT("Held from the moment it is taken"), Broom->IsHoldingQuaffle());
+
+			Broom->DropQuaffle();
+			TestFalse(TEXT("No glide once free"), Quaffle->IsGlidingIntoHand());
+		});
+
 		It("is not picked up from outside the pickup radius", [this]()
 		{
 			ABroom* Broom = TestWorld->SpawnBroom(FVector::ZeroVector);

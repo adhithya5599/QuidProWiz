@@ -105,6 +105,14 @@ public:
 
 	UQuaffleDataAsset* GetQuaffleData() const { return QuaffleData; }
 
+	/** Where the ball is drawn Alpha (0..1) of the way through its glide into the hand (pure; eased). */
+	static FVector CatchGlideLocation(const FVector& From, const FVector& To, float Alpha);
+
+	/** True while the ball is still flying into the catching hand. */
+	bool IsGlidingIntoHand() const { return bGlidingIntoHand; }
+
+	virtual void Tick(float DeltaSeconds) override;
+
 protected:
 
 	virtual void BeginPlay() override;
@@ -132,6 +140,16 @@ private:
 
 	FVector LastThrownStartLocation = FVector::ZeroVector;
 	FTimerHandle MissRespawnTimerHandle;
+
+	/** Catch glide: the visible mesh flies from where the ball was to the hand while the actor is already held. */
+	FVector GlideStart = FVector::ZeroVector;
+	FVector MeshRestLocation = FVector::ZeroVector;
+	float GlideElapsed = 0.f;
+	float GlideDuration = 0.f;
+	bool bGlidingIntoHand = false;
+
+	void BeginCatchGlide();
+	void EndCatchGlide();
 
 	const FQuaffleStateBase& GetState() const { return FQuaffleStateBase::Get(QuaffleState); }
 
