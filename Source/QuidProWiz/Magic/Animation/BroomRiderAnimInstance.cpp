@@ -59,6 +59,11 @@ void UBroomRiderAnimInstance::AdvanceGrab(const URiderAnimDataAsset& Data, float
 		: Target;
 }
 
+float UBroomRiderAnimInstance::ComputeTurnBlend(const URiderAnimDataAsset& Data, float Bank)
+{
+	return FMath::Clamp(Bank, -1.f, 1.f) * FMath::Clamp(Data.TurnPoseWeight, 0.f, 1.f);
+}
+
 // --- Game thread -----------------------------------------------------------------------------
 
 const URiderAnimDataAsset& UBroomRiderAnimInstance::GetData() const
@@ -113,6 +118,7 @@ void UBroomRiderAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	const FRiderPoseTargets Targets = ComputeTargets(Data, Motion);
 	BodyLean = FMath::RInterpTo(BodyLean, Targets.Body, DeltaSeconds, Data.Responsiveness);
 	HeadLean = FMath::RInterpTo(HeadLean, Targets.Head, DeltaSeconds, Data.Responsiveness);
+	TurnBlend = FMath::FInterpTo(TurnBlend, ComputeTurnBlend(Data, Motion.Bank), DeltaSeconds, Data.Responsiveness);
 
 	// HeldQuaffle replicates, so remote riders reach for the ball too.
 	const float GrabLength = Data.GrabAnimation ? Data.GrabAnimation->GetPlayLength() : 0.f;
@@ -149,6 +155,9 @@ void FBroomRiderAnimInstanceProxy::PreUpdate(UAnimInstance* InAnimInstance, floa
 		GrabAnimation = Data.GrabAnimation;
 		GrabArmRoot = Data.GrabArmRoot;
 		Grab = Rider->Grab;
+		TurnLeftPose = Data.TurnLeftPose;
+		TurnRightPose = Data.TurnRightPose;
+		TurnBlend = Rider->TurnBlend;
 	}
 }
 
@@ -175,10 +184,37 @@ bool FBroomRiderAnimInstanceProxy::Evaluate(FPoseContext& Output)
 		Output.ResetToRefPose();
 	}
 
+	ApplyTurn(Output);
 	ApplyGrab(Output);
 	ApplyLean(Output.Pose, BodyBones, BodyLean);
 	ApplyLean(Output.Pose, HeadBones, HeadLean);
 	return true; // pose produced in C++; no anim graph needed
+}
+
+void FBroomRiderAnimInstanceProxy::ApplyTurn(FPoseContext& Output) const
+{
+	const float Weight = FMath::Abs(TurnBlend);
+	const UAnimSequenceBase* TurnPose = TurnBlend >= 0.f ? TurnRightPose.Get() : TurnLeftPose.Get();
+	if (!TurnPose || !Animation || Weight <= UE_KINDA_SMALL_NUMBER) return;
+
+	// The turning pose was built from the piloting loop's first frame: add only what it changes.
+	FPoseContext Turn(Output);
+	FAnimationPoseData TurnData(Turn);
+	TurnPose->GetAnimationPose(TurnData, FAnimExtractContext(0.0, false));
+
+	FPoseContext Base(Output);
+	FAnimationPoseData BaseData(Base);
+	Animation->GetAnimationPose(BaseData, FAnimExtractContext(0.0, false));
+
+	for (FCompactPoseBoneIndex Bone : Output.Pose.ForEachBoneIndex())
+	{
+		const FTransform& From = Base.Pose[Bone];
+		const FTransform& To = Turn.Pose[Bone];
+		const FQuat Delta = To.GetRotation() * From.GetRotation().Inverse();
+		FTransform& Local = Output.Pose[Bone];
+		Local.SetRotation((FQuat::Slerp(FQuat::Identity, Delta, Weight) * Local.GetRotation()).GetNormalized());
+		Local.AddToTranslation((To.GetTranslation() - From.GetTranslation()) * Weight);
+	}
 }
 
 void FBroomRiderAnimInstanceProxy::ApplyGrab(FPoseContext& Output) const

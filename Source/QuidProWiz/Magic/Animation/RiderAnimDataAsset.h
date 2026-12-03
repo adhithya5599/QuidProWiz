@@ -51,7 +51,23 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rider|Bones", meta = (TitleProperty = "Bone"))
 	TArray<FRiderBoneWeight> HeadBones;
 
-	/** Body roll into a full-rate turn. */
+	/**
+	 * Whole-body turning poses (lean in, look in, knees into the turn, the steering hand kept on the
+	 * broom), blended in by how hard the broom turns. Built in Blender from the piloting pose
+	 * (Tools/Blender/assets/Anim_RiderTurn.py); only the change from the piloting pose is added, so
+	 * the piloting loop keeps playing underneath. Leave empty for the procedural lean alone.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rider|Turning")
+	TObjectPtr<UAnimSequenceBase> TurnLeftPose;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rider|Turning")
+	TObjectPtr<UAnimSequenceBase> TurnRightPose;
+
+	/** How much of a turning pose shows at a full-rate turn (0..1). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rider|Turning", meta = (ClampMin = "0", ClampMax = "1"))
+	float TurnPoseWeight = 1.f;
+
+	/** Body roll into a full-rate turn (on top of the turning pose). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rider|Turning")
 	float TurnLean = 20.f;
 
@@ -104,8 +120,9 @@ public:
 	float Responsiveness = 6.f;
 
 	/**
-	 * Reaching out, catching the Quaffle and bringing it up ready to throw. Plays on the arm below
-	 * GrabArmRoot when the rider takes the ball, and holds its last frame while carrying.
+	 * Reaching out, catching the Quaffle and tucking it high and tight against the chest, like a
+	 * running back carrying a football. Plays on the arm below GrabArmRoot when the rider takes the
+	 * ball, and holds its last frame while carrying.
 	 * Built in Blender from the piloting pose (Tools/Blender/assets/Anim_QuaffleGrab.py).
 	 */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Rider|Quaffle Grab")

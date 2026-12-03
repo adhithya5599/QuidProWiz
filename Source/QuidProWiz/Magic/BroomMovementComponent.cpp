@@ -161,10 +161,19 @@ FRotator UBroomMovementComponent::ComputeOrientToMovementRotation(const FRotator
 	}
 
 	// Hovering: turn to face where the rider is looking, so the camera and broom stay connected.
-	// The control rotation travels with each move, so this is predicted like the rest.
+	// A player's camera swung round past the steering cone is only looking (at the rider, say), so
+	// the broom stays put. The control rotation travels with each move, so this is predicted too.
 	if (const AController* Controller = CharacterOwner ? CharacterOwner->GetController() : nullptr)
 	{
-		return FRotator(0.f, Controller->GetControlRotation().Yaw, 0.f);
+		const float LookYaw = Controller->GetControlRotation().Yaw;
+		const ABroom* Broom = GetBroomOwner();
+		const UBroomDataAsset* Data = Broom ? Broom->GetBroomData() : nullptr;
+		if (Controller->IsPlayerController() && Data
+			&& !ABroom::IsCameraSteering(LookYaw, CurrentRotation.Yaw, Data->CameraSteeringCone, true))
+		{
+			return FRotator(0.f, CurrentRotation.Yaw, 0.f);
+		}
+		return FRotator(0.f, LookYaw, 0.f);
 	}
 
 	return FRotator(0.f, CurrentRotation.Yaw, 0.f);

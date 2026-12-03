@@ -60,13 +60,13 @@ ABroom::ABroom(const FObjectInitializer& ObjectInitializer)
 	// The camera looks along the aim (the controller's rotation) and trails the broom with lag.
 	BroomCameraBoom = CreateDefaultSubobject<USpringArmComponent>(TEXT("BroomCameraBoom"));
 	BroomCameraBoom->SetupAttachment(RootComponent);
-	BroomCameraBoom->TargetArmLength = 420.0f;
+	BroomCameraBoom->TargetArmLength = 280.0f;
 	BroomCameraBoom->bUsePawnControlRotation = true;
 	BroomCameraBoom->bInheritRoll = false;
 	BroomCameraBoom->bDoCollisionTest = true;
 	BroomCameraBoom->bEnableCameraLag = true;
 	BroomCameraBoom->bEnableCameraRotationLag = true;
-	BroomCameraBoom->CameraLagMaxDistance = 400.f;
+	BroomCameraBoom->CameraLagMaxDistance = 120.f;
 
 	BroomCamera = CreateDefaultSubobject<UCameraComponent>(TEXT("BroomCamera"));
 	BroomCamera->SetupAttachment(BroomCameraBoom, USpringArmComponent::SocketName);
@@ -148,6 +148,7 @@ void ABroom::NotifyControllerChanged()
 
 	bFreeLook = false;
 	bReturningFromFreeLook = false;
+	bLookingAround = false;
 
 	// Limit how far the player can aim up and down.
 	if (const APlayerController* PlayerController = Cast<APlayerController>(Controller); PlayerController && PlayerController->PlayerCameraManager && BroomData)
@@ -243,7 +244,7 @@ float ABroom::GetCurrentMaxSpeed() const
 
 FRotator ABroom::GetAimRotation() const
 {
-	if (bFreeLook || bReturningFromFreeLook)
+	if (bFreeLook || bReturningFromFreeLook || bLookingAround)
 	{
 		return HeldAim;
 	}
@@ -268,11 +269,27 @@ FRotator ABroom::GetAimRotation() const
 	return Controller ? Controller->GetControlRotation() : GetActorRotation();
 }
 
-float ABroom::ClampAimYawToHeading(float AimYaw, float HeadingYaw, float MaxYawOffset)
+bool ABroom::IsCameraSteering(float CameraYaw, float HeadingYaw, float SteeringCone, bool bWasSteering)
 {
-	if (MaxYawOffset >= 180.f) return AimYaw;
-	const float Offset = FRotator::NormalizeAxis(AimYaw - HeadingYaw);
-	return FRotator::NormalizeAxis(HeadingYaw + FMath::Clamp(Offset, -MaxYawOffset, MaxYawOffset));
+	if (SteeringCone >= 180.f) return true;
+	constexpr float ReturnMargin = 15.f; // must come this far back inside the cone to steer again
+	const float Offset = FMath::Abs(FRotator::NormalizeAxis(CameraYaw - HeadingYaw));
+	return Offset <= (bWasSteering ? SteeringCone : FMath::Max(SteeringCone - ReturnMargin, 0.f));
+}
+
+FRotator ABroom::GetCurrentCourse() const
+{
+	const FVector Velocity = GetVelocity();
+	// Along the flight path when flying forwards; backing up, the course is still the way it faces.
+	if (Velocity.SizeSquared() > FMath::Square(100.f) && FVector::DotProduct(Velocity, GetActorForwardVector()) > 0.f)
+	{
+		FRotator Course = Velocity.Rotation();
+		const float MaxPitch = BroomData ? BroomData->MaxAimPitch : 89.f;
+		Course.Pitch = FMath::Clamp(FRotator::NormalizeAxis(Course.Pitch), -MaxPitch, MaxPitch);
+		Course.Roll = 0.f;
+		return Course;
+	}
+	return FRotator(0.f, GetActorRotation().Yaw, 0.f);
 }
 
 void ABroom::UpdateSteering(float DeltaTime)
@@ -289,29 +306,38 @@ void ABroom::UpdateSteering(float DeltaTime)
 	if (!FMath::IsNearlyZero(CurrentTurnInput))
 	{
 		const float YawDelta = CurrentTurnInput * BroomData->TurnSpeed * DeltaTime;
-		if (bFreeLook || bReturningFromFreeLook)
+		if (bFreeLook || bReturningFromFreeLook || bLookingAround)
 		{
 			HeldAim.Yaw += YawDelta; // keyboard still steers the held course
 		}
 		if (!bFreeLook)
 		{
+			// While looking around the camera turns with the broom, keeping its view of the rider.
 			FRotator ControlRotation = Controller->GetControlRotation();
 			ControlRotation.Yaw += YawDelta;
 			Controller->SetControlRotation(ControlRotation);
 		}
 	}
 
-	// Players can't swing the camera round in front of the rider: the aim stays in a cone around the
-	// heading, and pushing past its edge keeps the broom turning toward it instead.
+	// Players: the mouse moves the camera freely. Within the steering cone the camera steers; swung
+	// further round (to look at the rider) it only looks, and the broom holds the course it was on.
 	if (!bFreeLook && !bReturningFromFreeLook && Cast<APlayerController>(Controller))
 	{
-		FRotator ControlRotation = Controller->GetControlRotation();
-		const float ClampedYaw = ClampAimYawToHeading(ControlRotation.Yaw, GetActorRotation().Yaw, BroomData->MaxAimYawOffset);
-		if (!FMath::IsNearlyEqual(FRotator::NormalizeAxis(ClampedYaw - ControlRotation.Yaw), 0.f, 0.01f))
+		const bool bSteering = IsCameraSteering(Controller->GetControlRotation().Yaw, GetActorRotation().Yaw,
+			BroomData->CameraSteeringCone, !bLookingAround);
+		if (!bSteering && !bLookingAround)
 		{
-			ControlRotation.Yaw = ClampedYaw;
-			Controller->SetControlRotation(ControlRotation);
+			HeldAim = GetCurrentCourse();
+			bLookingAround = true;
 		}
+		else if (bSteering && bLookingAround)
+		{
+			bLookingAround = false;
+		}
+	}
+	else
+	{
+		bLookingAround = false;
 	}
 
 	// After free look the camera swings back behind the broom; then aim and camera are one again.
@@ -343,6 +369,7 @@ void ABroom::UpdateCamera(float DeltaTime)
 	BroomCameraBoom->TargetArmLength = FMath::FInterpTo(BroomCameraBoom->TargetArmLength, TargetLength, DeltaTime, 3.f);
 	BroomCameraBoom->SocketOffset = FVector(0.f, 0.f, BroomData->CameraHeight);
 	BroomCameraBoom->CameraLagSpeed = BroomData->CameraLagSpeed;
+	BroomCameraBoom->CameraLagMaxDistance = BroomData->CameraLagMaxDistance;
 	BroomCameraBoom->CameraRotationLagSpeed = BroomData->CameraRotationLagSpeed;
 	BroomCameraBoom->bEnableCameraLag = BroomData->CameraLagSpeed > 0.f;
 	BroomCameraBoom->bEnableCameraRotationLag = BroomData->CameraRotationLagSpeed > 0.f;
