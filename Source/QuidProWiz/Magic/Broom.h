@@ -30,7 +30,9 @@ class UZoneUIManager;
  * Steering: the controller's rotation is the aim. Mouse/stick look and the A/D keys rotate it,
  * the camera looks along it, and throttle flies the broom toward it (pitch included, so looking
  * up climbs and looking down dives). Holding free look lets the camera look around while the
- * broom keeps its course. AI controllers steer the same way by rotating their control rotation.
+ * broom keeps its course, and so does swinging the camera past the steering cone (round to the
+ * rider's face): forward then still flies the way the rider faces. AI controllers steer the same
+ * way by rotating their control rotation.
  *
  * Movement is client-predicted by UBroomMovementComponent (momentum flight in the Character
  * Movement Component's flying mode; see its comment). Both input and AI controllers drive the
@@ -162,12 +164,18 @@ public:
 	FRotator GetAimRotation() const;
 
 	/**
-	 * Keeps an aim yaw within MaxYawOffset degrees either side of the broom's heading, so the camera
-	 * can't swing round in front of the rider and turn "forward" into "back". 180 = no limit.
+	 * Whether a player's camera steers the broom: it does while it looks within SteeringCone degrees
+	 * either side of the heading. Past that the camera just looks around (at the rider, or behind)
+	 * and the broom holds its course, so forward never turns into "back". Once looking around, the
+	 * camera has to come a few degrees back inside the cone to steer again, so it doesn't flicker
+	 * at the edge. 180 = the camera always steers.
 	 */
-	static float ClampAimYawToHeading(float AimYaw, float HeadingYaw, float MaxYawOffset);
+	static bool IsCameraSteering(float CameraYaw, float HeadingYaw, float SteeringCone, bool bWasSteering);
 
 	bool IsFreeLooking() const { return bFreeLook; }
+
+	/** True while a player's camera is swung round past the steering cone (the broom holds its course). */
+	bool IsLookingAround() const { return bLookingAround; }
 
 	/** How hard the broom is turning, -1 (left) to 1 (right); from observed motion, same on every machine. */
 	float GetBankAmount() const { return VisualBankAmount; }
@@ -258,7 +266,7 @@ protected:
 	void AttemptPickupQuaffle();
 	void ThrowQuaffle();
 
-	/** Local: smoothed keyboard turning, the steering cone, and the camera's swing back after free look. */
+	/** Local: smoothed keyboard turning, looking around past the steering cone, and the camera's swing back after free look. */
 	virtual void UpdateSteering(float DeltaTime);
 
 	/** Local: camera distance, lag and field of view from speed and boost. */
@@ -310,10 +318,14 @@ private:
 	float VisualClimbAmount = 0.f;
 	FTransform InitialRiderTransform;
 
-	/** Course held while free looking (and while the camera swings back afterwards). */
+	/** Course held while free looking (and while the camera swings back afterwards), or looking around. */
 	FRotator HeldAim = FRotator::ZeroRotator;
 	bool bFreeLook = false;
 	bool bReturningFromFreeLook = false;
+	bool bLookingAround = false;
+
+	/** Where the broom is going right now: along its flight path when moving, else the way it faces. */
+	FRotator GetCurrentCourse() const;
 
 	float SpeedOverride = 0.f;
 

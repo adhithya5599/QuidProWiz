@@ -83,12 +83,13 @@ public:
 	float MaxAimPitch = 70.f;
 
 	/**
-	 * Players: the camera (and so the aim) stays within this many degrees either side of the way the
-	 * broom faces. Moving the mouse further turns the broom instead of swinging the camera round in
-	 * front, so forward always flies forward. Free look ignores it. 180 = no limit.
+	 * Players: the camera steers the broom while it looks within this many degrees either side of
+	 * the way the broom faces. Swing it further (round to the rider's face, or behind) and the
+	 * camera orbits freely while the broom holds its course, so forward always flies the way the
+	 * rider faces. 180 = the camera always steers.
 	 */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Broom|Steering", meta = (ClampMin = "10", ClampMax = "180"))
-	float MaxAimYawOffset = 70.f;
+	float CameraSteeringCone = 90.f;
 
 	/** How fast the camera swings back behind the broom when free look ends. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Broom|Steering", meta = (ClampMin = "0"))
@@ -123,19 +124,23 @@ public:
 
 	/** Camera distance behind the broom when still. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Broom|Camera", meta = (ClampMin = "0"))
-	float CameraDistance = 420.f;
+	float CameraDistance = 280.f;
 
 	/** Camera distance at top boosted speed (pulls back to sell speed). */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Broom|Camera", meta = (ClampMin = "0"))
-	float CameraDistanceAtSpeed = 560.f;
+	float CameraDistanceAtSpeed = 360.f;
 
 	/** Camera height above the rider. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Broom|Camera")
-	float CameraHeight = 70.f;
+	float CameraHeight = 55.f;
 
-	/** Camera position follow speed (higher = tighter, 0 = rigid). */
+	/** Camera position follow speed (higher = tighter, 0 = rigid). At speed it trails about speed / this. */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Broom|Camera", meta = (ClampMin = "0"))
-	float CameraLagSpeed = 10.f;
+	float CameraLagSpeed = 14.f;
+
+	/** The furthest the lagging camera may fall behind its spot, so it never drifts far off at boost. */
+	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Broom|Camera", meta = (ClampMin = "0"))
+	float CameraLagMaxDistance = 120.f;
 
 	/** Camera rotation follow speed (higher = tighter, 0 = rigid). */
 	UPROPERTY(EditDefaultsOnly, BlueprintReadWrite, Category = "Broom|Camera", meta = (ClampMin = "0"))

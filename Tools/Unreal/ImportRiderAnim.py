@@ -1,13 +1,17 @@
 """
 Imports a Blender rider animation onto the mannequin skeleton and checks it (editor Python).
 
-    .\\Tools\\Unreal\\RunEditorScript.ps1 -Script ImportRiderAnim.py -Arguments Anim_QuaffleGrab
+    .\\Tools\\Unreal\\RunEditorScript.ps1 -Script ImportRiderAnim.py -Arguments Anim_QuaffleGrab,Anim_RiderTurnLeft,Anim_RiderTurnRight
 
   * imports SourceArt/Generated/<Name>/<Name>.fbx to /Game/Quidditch/Animations/Rider/<Name>
-  * round-trip check: frame 0 must match the piloting loop's first frame (it was built from it),
-    so a scale or axis mix-up in the Blender export fails loudly here
-  * for the Quaffle grab, works out where the ball sits in the carry pose relative to the hand's
-    grip socket and writes it to DA_Quaffle (HeldOffset), so the ball rests in the palm
+  * round-trip check against the piloting loop's first frame (every rider animation is built from
+    it), so a scale or axis mix-up in the Blender export fails loudly here: the grab's frame 0 must
+    match it everywhere; a turning pose must keep the hips and the steering hand where they were
+  * the Quaffle grab: sizes the game's Quaffle to QUAFFLE_DIAMETER (the tuck is built for it), then
+    works out where the ball sits in the carry pose relative to the hand's grip socket and writes it
+    to DA_Quaffle (HeldOffset), so the ball rests in the hand; assigns it to the rider data
+  * the turning poses: assigns them to the rider data, which then leaves the turn's lean, twist and
+    look to the poses
 """
 
 import os
@@ -24,6 +28,10 @@ PILOTING = "/Game/Quidditch/Animations/Piloting/Anim_Piloting"
 QUAFFLE_DATA = "/Game/Quidditch/Items/Data/DA_Quaffle"
 QUAFFLE_BP = "/Game/Quidditch/Items/BP_Quaffle"
 CHECK_BONES = ["pelvis", "spine_05", "head", "hand_r", "hand_l", "foot_l"]
+TURN_CHECK_BONES = ["pelvis", "hand_r"]          # turning poses move everything else on purpose
+QUAFFLE_DIAMETER = 30.0                           # cm; the lore size, and the size the tuck is built around
+GRAB = "Anim_QuaffleGrab"
+TURNS = {"Anim_RiderTurnLeft": "turn_left_pose", "Anim_RiderTurnRight": "turn_right_pose"}
 
 assets = unreal.EditorAssetLibrary
 WORLD = unreal.AnimPoseSpaces.WORLD
@@ -103,11 +111,11 @@ def location(pose, bone):
     return unreal.AnimPoseExtensions.get_bone_pose(pose, bone, WORLD).translation
 
 
-def check_round_trip(anim):
+def check_round_trip(anim, bones):
     piloting = assets.load_asset(PILOTING)
     ours, theirs = pose_at(anim, 0.0), pose_at(piloting, 0.0)
     worst = 0.0
-    for bone in CHECK_BONES:
+    for bone in bones:
         gap = (location(ours, bone) - location(theirs, bone)).length()
         worst = max(worst, gap)
         log(f"frame0 {bone} differs by {gap:.2f} cm")
@@ -115,6 +123,34 @@ def check_round_trip(anim):
         fail(f"frame 0 is {worst:.1f} cm off the piloting pose: the Blender export's scale or axes are wrong")
     else:
         log("round trip ok: frame 0 matches the piloting pose")
+
+
+def size_quaffle():
+    """Scales the Quaffle's visible mesh to QUAFFLE_DIAMETER, centred on the ball (the collision
+    sphere is left alone: it is padded on purpose so pickups and goals are forgiving)."""
+    blueprint = assets.load_asset(QUAFFLE_BP)
+    ball = unreal.get_default_object(blueprint.generated_class())
+    collision = ball.get_editor_property("collision_component")
+    parent_scale = collision.get_editor_property("relative_scale3d").x
+    mesh_component = ball.get_editor_property("ball_mesh")
+    bounds = mesh_component.get_editor_property("static_mesh").get_bounds()
+    scale = (QUAFFLE_DIAMETER * 0.5) / (max(bounds.box_extent.x, bounds.box_extent.y, bounds.box_extent.z) * parent_scale)
+    mesh_component.set_editor_property("relative_scale3d", unreal.Vector(scale, scale, scale))
+    mesh_component.set_editor_property("relative_location", -bounds.origin * scale)
+    blueprint.modify()
+    assets.save_loaded_asset(blueprint, False)
+    log(f"quaffle mesh scaled to {scale:.3f} ({QUAFFLE_DIAMETER:.0f} cm across), offset {-bounds.origin * scale}")
+
+
+def assign_to_rider(property_name, anim, extra=None):
+    registry = unreal.AssetRegistryHelpers.get_asset_registry()
+    for entry in registry.get_assets_by_class(unreal.TopLevelAssetPath("/Script/QuidProWiz", "RiderAnimDataAsset"), True):
+        data = entry.get_asset()
+        data.set_editor_property(property_name, anim)
+        for key, value in (extra or {}).items():
+            data.set_editor_property(key, value)
+        assets.save_loaded_asset(data)
+        log(f"{data.get_path_name()} {property_name} -> {anim.get_name()} {extra or ''}")
 
 
 def quaffle_radius():
@@ -154,16 +190,25 @@ def place_quaffle(anim):
     offset = grip.inverse_transform_location(centre)
     data.set_editor_property("held_offset", offset)
     assets.save_loaded_asset(data)
-    log(f"quaffle radius={radius:.1f} carry centre={centre} socket={socket} held_offset={offset}")
+    chest = (centre - location(pose, "spine_04")).length()
+    log(f"quaffle radius={radius:.1f} carry centre={centre} socket={socket} held_offset={offset} "
+        f"ball centre {chest:.1f} cm from spine_04 (Blender's tuck: about 29)")
+    if abs(chest - 29.0) > 8.0:
+        fail(f"the carried ball is {chest:.0f} cm from the chest, not tucked: is it on the back of the hand?")
 
 
 def main(names):
     for name in names:
         try:
             anim = import_anim(name)
-            check_round_trip(anim)
-            if name == "Anim_QuaffleGrab":
+            check_round_trip(anim, TURN_CHECK_BONES if name in TURNS else CHECK_BONES)
+            if name == GRAB:
+                size_quaffle()
                 place_quaffle(anim)
+                assign_to_rider("grab_animation", anim)
+            elif name in TURNS:
+                # The poses carry the turn's lean, twist and look now; the procedural ones would double them.
+                assign_to_rider(TURNS[name], anim, {"turn_lean": 0.0, "turn_twist": 0.0, "turn_look": 0.0})
         except Exception as error:
             fail(f"{name}: {error}")
     log("done")

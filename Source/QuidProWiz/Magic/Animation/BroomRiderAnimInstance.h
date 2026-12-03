@@ -73,6 +73,16 @@ private:
 	FName GrabArmRoot;
 	FRiderGrab Grab;
 
+	TObjectPtr<UAnimSequenceBase> TurnLeftPose = nullptr;
+	TObjectPtr<UAnimSequenceBase> TurnRightPose = nullptr;
+	float TurnBlend = 0.f;
+
+	/**
+	 * Adds the turning pose's change from the piloting pose it was built on (both sampled at their
+	 * first frame), scaled by |TurnBlend|: left below zero, right above.
+	 */
+	void ApplyTurn(FPoseContext& Output) const;
+
 	/** Blends the grab animation over the arm branch, in local space, so the arm follows the body. */
 	void ApplyGrab(FPoseContext& Output) const;
 	void ApplyLean(FCompactPose& Pose, const TArray<FRiderBoneWeight>& Bones, const FRotator& Lean) const;
@@ -102,7 +112,11 @@ public:
 	 */
 	static void AdvanceGrab(const URiderAnimDataAsset& Data, float GrabLength, bool bHolding, float DeltaSeconds, FRiderGrab& Grab);
 
+	/** How much turning pose to show, -1 (full left) .. 1 (full right), for a broom bank amount (pure). */
+	static float ComputeTurnBlend(const URiderAnimDataAsset& Data, float Bank);
+
 	const URiderAnimDataAsset& GetData() const;
+	float GetTurnBlend() const { return TurnBlend; }
 	const FRotator& GetBodyLean() const { return BodyLean; }
 	const FRotator& GetHeadLean() const { return HeadLean; }
 	FQuat GetMeshInBroom() const { return MeshInBroom; }
@@ -122,6 +136,7 @@ private:
 	FRotator HeadLean = FRotator::ZeroRotator;
 	FQuat MeshInBroom = FQuat::Identity;
 	FRiderGrab Grab;
+	float TurnBlend = 0.f;
 	float LastSpeed = 0.f;
 	float SmoothedBrake = 0.f;
 	float ElapsedTime = 0.f;

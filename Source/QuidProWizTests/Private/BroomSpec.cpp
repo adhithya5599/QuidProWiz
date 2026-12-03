@@ -239,32 +239,52 @@ void FQuidditchBroomSpec::Define()
 		});
 	});
 
-	Describe("Steering cone (camera can't swing in front of the rider)", [this]()
+	Describe("Steering cone (the camera looks around freely, forward stays forward)", [this]()
 	{
-		It("keeps the aim within the cone around the heading", [this]()
+		It("steers with the camera inside the cone and only looks past it", [this]()
 		{
-			TestEqual(TEXT("Inside the cone: unchanged"), ABroom::ClampAimYawToHeading(40.f, 0.f, 70.f), 40.f);
-			TestEqual(TEXT("Past the right edge: held at the edge"), ABroom::ClampAimYawToHeading(150.f, 0.f, 70.f), 70.f);
-			TestEqual(TEXT("Past the left edge: held at the edge"), ABroom::ClampAimYawToHeading(-120.f, 0.f, 70.f), -70.f);
+			TestTrue(TEXT("40 degrees off the heading steers"), ABroom::IsCameraSteering(40.f, 0.f, 90.f, true));
+			TestTrue(TEXT("Right at the edge still steers"), ABroom::IsCameraSteering(-90.f, 0.f, 90.f, true));
+			TestFalse(TEXT("Past the edge only looks"), ABroom::IsCameraSteering(120.f, 0.f, 90.f, true));
 			// Looking straight back at the rider's face is the case that used to turn W into "back".
-			const float Behind = ABroom::ClampAimYawToHeading(180.f, 0.f, 70.f);
-			TestTrue(TEXT("Looking straight back is pulled to the cone's edge"), FMath::IsNearlyEqual(FMath::Abs(Behind), 70.f));
+			TestFalse(TEXT("Looking at the rider's face doesn't steer"), ABroom::IsCameraSteering(180.f, 0.f, 90.f, true));
+		});
+
+		It("has to come back well inside the cone to steer again", [this]()
+		{
+			TestFalse(TEXT("Just back inside the edge: still looking around"), ABroom::IsCameraSteering(85.f, 0.f, 90.f, false));
+			TestTrue(TEXT("Well inside: steering again"), ABroom::IsCameraSteering(60.f, 0.f, 90.f, false));
 		});
 
 		It("measures the cone from the heading across the +/-180 wrap", [this]()
 		{
-			TestEqual(TEXT("Heading 170, aim -170 is 20 degrees right"), ABroom::ClampAimYawToHeading(-170.f, 170.f, 70.f), -170.f);
-			TestEqual(TEXT("Heading 170, aim 0 is clamped to 100"), ABroom::ClampAimYawToHeading(0.f, 170.f, 70.f), 100.f);
+			TestTrue(TEXT("Heading 170, camera -170 is 20 degrees right"), ABroom::IsCameraSteering(-170.f, 170.f, 90.f, true));
+			TestFalse(TEXT("Heading 170, camera 0 is 170 degrees off"), ABroom::IsCameraSteering(0.f, 170.f, 90.f, true));
 		});
 
-		It("has no limit at 180", [this]()
+		It("always steers at 180, and the default cone leaves the camera free to look at the rider", [this]()
 		{
-			TestEqual(TEXT("Unlimited"), ABroom::ClampAimYawToHeading(175.f, 0.f, 180.f), 175.f);
+			TestTrue(TEXT("Unlimited"), ABroom::IsCameraSteering(179.f, 0.f, 180.f, false));
+			TestTrue(TEXT("Default cone is narrower than looking back"), Defaults->CameraSteeringCone < 180.f);
 		});
 
-		It("defaults to a cone narrower than looking back", [this]()
+		It("lets AI brooms turn to face any way while hovering", [this]()
 		{
-			TestTrue(TEXT("Default cone keeps the camera behind the rider"), Defaults->MaxAimYawOffset < 90.f);
+			TestWorld->Possess(Broom);
+			Aim(FRotator(0.f, 150.f, 0.f));
+			TestWorld->Tick(1.f);
+			TestTrue(TEXT("AI broom turned round to 150"),
+				FMath::Abs(FMath::FindDeltaAngleDegrees(Broom->GetActorRotation().Yaw, 150.f)) < 3.f);
+		});
+	});
+
+	Describe("Camera", [this]()
+	{
+		It("sits close behind the rider and doesn't trail far at speed", [this]()
+		{
+			TestTrue(TEXT("Close when still"), Defaults->CameraDistance <= 300.f);
+			TestTrue(TEXT("Still close at top speed"), Defaults->CameraDistanceAtSpeed <= 400.f);
+			TestTrue(TEXT("Lag can't pull it far back"), Defaults->CameraLagMaxDistance <= 150.f);
 		});
 	});
 
@@ -339,6 +359,74 @@ void FQuidditchBroomSpec::Define()
 
 			AddInfo(FString::Printf(TEXT("Head offset to the right of the hips: %.1f cm straight, %.1f cm turning right"), Straight, Turning));
 			TestTrue(TEXT("Leaning into the turn"), Turning > Straight + 5.f);
+		});
+
+		It("blends the turning pose in by how hard the broom turns", [this]()
+		{
+			URiderAnimDataAsset* Data = NewObject<URiderAnimDataAsset>();
+			TestEqual(TEXT("Straight: none"), UBroomRiderAnimInstance::ComputeTurnBlend(*Data, 0.f), 0.f);
+			TestEqual(TEXT("Half a right turn: half the right pose"), UBroomRiderAnimInstance::ComputeTurnBlend(*Data, 0.5f), 0.5f);
+			TestEqual(TEXT("Full left turn: all of the left pose"), UBroomRiderAnimInstance::ComputeTurnBlend(*Data, -1.f), -1.f);
+			TestEqual(TEXT("Never past a full turn"), UBroomRiderAnimInstance::ComputeTurnBlend(*Data, 3.f), 1.f);
+			Data->TurnPoseWeight = 0.f;
+			TestEqual(TEXT("Weight 0 turns the poses off"), UBroomRiderAnimInstance::ComputeTurnBlend(*Data, 1.f), 0.f);
+		});
+
+		It("turns the real mannequin with the Blender turning poses, steering hand kept on the broom", [this]()
+		{
+			USkeletalMesh* Manny = LoadObject<USkeletalMesh>(nullptr, TEXT("/Game/Characters/Mannequins/Meshes/SKM_Manny_Simple.SKM_Manny_Simple"));
+			UAnimSequenceBase* Piloting = LoadObject<UAnimSequenceBase>(nullptr, TEXT("/Game/Quidditch/Animations/Piloting/Anim_Piloting.Anim_Piloting"));
+			UAnimSequenceBase* Left = LoadObject<UAnimSequenceBase>(nullptr, TEXT("/Game/Quidditch/Animations/Rider/Anim_RiderTurnLeft.Anim_RiderTurnLeft"));
+			UAnimSequenceBase* Right = LoadObject<UAnimSequenceBase>(nullptr, TEXT("/Game/Quidditch/Animations/Rider/Anim_RiderTurnRight.Anim_RiderTurnRight"));
+			if (!TestNotNull(TEXT("Mannequin"), Manny) || !TestNotNull(TEXT("Piloting animation"), Piloting)
+				|| !TestNotNull(TEXT("Turn left pose"), Left) || !TestNotNull(TEXT("Turn right pose"), Right)) return;
+
+			// Poses only: no procedural turn lean, so whatever moves comes from the Blender poses.
+			URiderAnimDataAsset* RiderData = NewObject<URiderAnimDataAsset>();
+			RiderData->PilotingAnimation = Piloting;
+			RiderData->TurnLeftPose = Left;
+			RiderData->TurnRightPose = Right;
+			RiderData->TurnLean = 0.f;
+			RiderData->TurnTwist = 0.f;
+			RiderData->TurnLook = 0.f;
+			FQuidditchTestWorld::SetObjectProperty(Broom, TEXT("RiderAnimData"), RiderData);
+
+			USkeletalMeshComponent* Rider = Broom->GetRiderMesh();
+			Rider->SetRelativeRotation(FRotator(0.f, -90.f, 0.f));
+			Rider->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+			Rider->SetSkeletalMeshAsset(Manny);
+			Rider->SetAnimInstanceClass(UBroomRiderAnimInstance::StaticClass());
+			TestWorld->Possess(Broom);
+
+			// In the broom's leaning frame, relative to the hips: Y is the rider's right.
+			auto OffsetFromHips = [this, Rider](const TCHAR* Bone)
+			{
+				const FVector Offset = Rider->GetBoneLocation(Bone) - Rider->GetBoneLocation(TEXT("pelvis"));
+				return Broom->GetVisualPivot()->GetComponentTransform().InverseTransformVectorNoScale(Offset);
+			};
+
+			FlyFor(2.f, 1.f);
+			const FVector HeadStraight = OffsetFromHips(TEXT("head"));
+			const FVector HandStraight = OffsetFromHips(TEXT("hand_r"));
+
+			Aim(FRotator(0.f, 90.f, 0.f));
+			FlyFor(0.4f, 1.f);
+			const float TurnBlend = CastChecked<UBroomRiderAnimInstance>(Rider->GetAnimInstance())->GetTurnBlend();
+			const FVector HeadRight = OffsetFromHips(TEXT("head"));
+			const FVector HandRight = OffsetFromHips(TEXT("hand_r"));
+
+			AddInfo(FString::Printf(TEXT("Turn blend %.2f; head %.1f cm right of the hips straight, %.1f turning right; steering hand moved %.1f cm"),
+				TurnBlend, HeadStraight.Y, HeadRight.Y, (HandRight - HandStraight).Size()));
+			TestTrue(TEXT("The right pose is blended in"), TurnBlend > 0.3f);
+			TestTrue(TEXT("Leaning into the right turn"), HeadRight.Y > HeadStraight.Y + 4.f);
+			TestTrue(TEXT("Steering hand stays on the broom (the piloting loop moves it a little)"), (HandRight - HandStraight).Size() < 4.f);
+
+			Aim(FRotator(0.f, -10.f, 0.f));
+			FlyFor(0.5f, 1.f);
+			const FVector HeadLeft = OffsetFromHips(TEXT("head"));
+			AddInfo(FString::Printf(TEXT("Turn blend %.2f turning left; head %.1f cm right of the hips"),
+				CastChecked<UBroomRiderAnimInstance>(Rider->GetAnimInstance())->GetTurnBlend(), HeadLeft.Y));
+			TestTrue(TEXT("Leaning into the left turn"), HeadLeft.Y < HeadStraight.Y - 4.f);
 		});
 	});
 

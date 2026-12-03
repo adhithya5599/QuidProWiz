@@ -5,10 +5,9 @@ Puts the Blender art in the gym's art gallery (editor Python).
     .\\Tools\\Unreal\\RunEditorScript.ps1 -Script SetupGallery.py -Arguments probe
 
   * fills DA_GymArtGallery: the back row keeps what the game uses now (relabelled "in game now")
-    plus the Quaffle grab on the mannequin; the front row is the Blender art in EXHIBITS, each in
-    front of the piece it would replace. Safe to re-run.
+    plus the Blender animations on the mannequin (the Quaffle grab and the two turning poses); the
+    front row is the Blender art in EXHIBITS, each in front of the piece it would replace. Safe to re-run.
   * sits each model on its pedestal from its bounds, so a new model only needs a scale
-  * assigns the Quaffle grab animation to the rider (DA_RiderAnim)
   * lays the gallery out in Lvl_Gym (two rows that line up) and saves the level
   * "probe" only prints what is there
 """
@@ -20,7 +19,7 @@ import unreal
 GALLERY_DATA = "/Game/Quidditch/Gym/DA_GymArtGallery"
 LEVEL = "/Game/Levels/Lvl_Gym"
 ART = "/Game/Quidditch/Art"
-GRAB_ANIM = "/Game/Quidditch/Animations/Rider/Anim_QuaffleGrab"
+ANIMS = "/Game/Quidditch/Animations/Rider"
 RIDER_MESH = "/Game/Characters/Mannequins/Meshes/SKM_Manny_Simple"
 
 assets = unreal.EditorAssetLibrary
@@ -35,7 +34,16 @@ EXHIBITS = [
     ("Broomstick", "Walnut shaft, brass bindings, birch twigs. Full size.", f"{ART}/Broomstick/SM_Broomstick", 1.0, 40.0, (0, 0, 0)),
     ("Beater's Bat", "Ash with a leather grip, 75 cm. Shown x2.", f"{ART}/BeaterBat/SM_BeaterBat", 2.0, 0.0, (90, 0, 0)),
 ]
-GRAB_TITLE = "Quaffle Grab"
+# Blender animations shown on the mannequin: title, animation, description.
+ANIMATION_EXHIBITS = [
+    ("Quaffle Grab", "Anim_QuaffleGrab",
+     "Animated in Blender on the mannequin. Catches the Quaffle and tucks it high and tight, like a running back."),
+    ("Turning Left", "Anim_RiderTurnLeft",
+     "Blender pose, blended in by how hard the broom turns: lean in, look through the turn, knees in."),
+    ("Turning Right", "Anim_RiderTurnRight",
+     "Blender pose, blended in by how hard the broom turns: the free arm swings out for balance."),
+]
+ANIMATION_TITLES = {title for title, _, _ in ANIMATION_EXHIBITS}
 # The meshes the game uses today, in the same column order as EXHIBITS.
 IN_GAME_TITLES = {
     "ball_mesh": "Quaffle (in game now)",
@@ -96,13 +104,15 @@ def build_exhibit(title, description, mesh_path, scale, lift, rotation):
     return exhibit
 
 
-def grab_exhibit():
+def animation_exhibit(title, anim_name, description):
+    anim = assets.load_asset(f"{ANIMS}/{anim_name}")
+    if not anim:
+        raise RuntimeError(f"missing {ANIMS}/{anim_name}: run Tools/Unreal/ImportRiderAnim.py first")
     exhibit = unreal.GymExhibit()
-    exhibit.set_editor_property("title", unreal.Text(GRAB_TITLE))
-    exhibit.set_editor_property("description", unreal.Text(
-        "Animated in Blender on the mannequin. Plays on the left arm when a rider takes the Quaffle."))
+    exhibit.set_editor_property("title", unreal.Text(title))
+    exhibit.set_editor_property("description", unreal.Text(description))
     exhibit.set_editor_property("skeletal_mesh", assets.load_asset(RIDER_MESH))
-    exhibit.set_editor_property("animation", assets.load_asset(GRAB_ANIM))
+    exhibit.set_editor_property("animation", anim)
     exhibit.set_editor_property("display_height", 20.0)
     exhibit.set_editor_property("display_rotation", unreal.Rotator(yaw=90.0))  # face the entrance
     exhibit.set_editor_property("turntable", False)
@@ -115,7 +125,7 @@ def mesh_name(exhibit):
 
 
 def setup_gallery_data():
-    """Back row: what the game uses now (plus the rider and the grab). Front row, nearest the
+    """Back row: what the game uses now (plus the rider and the animations). Front row, nearest the
     entrance: the new art, each piece in front of the in-game version it would replace."""
     data = assets.load_asset(GALLERY_DATA)
     current = list(data.get_editor_property("exhibits"))
@@ -127,7 +137,7 @@ def setup_gallery_data():
     if PROBE:
         return
     new_meshes = {mesh_name(e) for e in new}
-    kept = [e for e in current if mesh_name(e) not in new_meshes and str(e.get_editor_property("title")) != GRAB_TITLE]
+    kept = [e for e in current if mesh_name(e) not in new_meshes and str(e.get_editor_property("title")) not in ANIMATION_TITLES]
     for exhibit in kept:
         title = IN_GAME_TITLES.get(mesh_name(exhibit))
         if title:
@@ -135,11 +145,13 @@ def setup_gallery_data():
     order = list(IN_GAME_TITLES)
     kept.sort(key=lambda e: order.index(mesh_name(e)) if mesh_name(e) in order else len(order))
 
-    exhibits = kept + [grab_exhibit()] + new
+    animations = [animation_exhibit(*entry) for entry in ANIMATION_EXHIBITS]
+    exhibits = kept + animations + new
     data.set_editor_property("exhibits", exhibits)
     assets.save_loaded_asset(data)
-    log(f"gallery now has {len(exhibits)} exhibits ({len(new)} new art, {len(kept)} in-game pieces, the grab)")
-    return len(kept) + 1
+    log(f"gallery now has {len(exhibits)} exhibits ({len(new)} new art, {len(kept)} in-game pieces, "
+        f"{len(animations)} animations)")
+    return len(kept) + len(animations)
 
 
 def setup_level(back_row):
@@ -150,8 +162,9 @@ def setup_level(back_row):
         raise RuntimeError(f"no GymArtGallery in {LEVEL}")
     for gallery in galleries:
         # Two rows that line up column by column, inside the 50 m wide pavilion.
-        gallery.set_editor_property("exhibits_per_row", max(back_row, len(EXHIBITS)))
-        gallery.set_editor_property("spacing", 700.0)
+        per_row = max(back_row, len(EXHIBITS))
+        gallery.set_editor_property("exhibits_per_row", per_row)
+        gallery.set_editor_property("spacing", min(700.0, 4600.0 / max(per_row - 1, 1)))
         gallery.set_editor_property("row_spacing", 900.0)
         gallery.call_method("Refresh")  # editor button; the layout also rebuilds whenever the level loads
         built = [c for c in gallery.get_components_by_class(unreal.MeshComponent)
@@ -160,19 +173,6 @@ def setup_level(back_row):
         log(f"{gallery.get_actor_label()} rebuilt: {max(back_row, len(EXHIBITS))} per row, "
             f"{len(built)} exhibit meshes, bounds {gallery.get_actor_bounds(False)[1]}")
     subsystem.save_current_level()
-
-
-def setup_rider_grab():
-    registry = unreal.AssetRegistryHelpers.get_asset_registry()
-    grab = assets.load_asset(GRAB_ANIM)
-    for entry in registry.get_assets_by_class(unreal.TopLevelAssetPath("/Script/QuidProWiz", "RiderAnimDataAsset"), True):
-        data = entry.get_asset()
-        log(f"{data.get_path_name()} grab={data.get_editor_property('grab_animation')}")
-        if PROBE or not grab:
-            continue
-        data.set_editor_property("grab_animation", grab)
-        assets.save_loaded_asset(data)
-        log(f"{data.get_path_name()} grab animation -> {grab.get_path_name()}")
 
 
 def describe_level():
@@ -193,7 +193,6 @@ def describe_level():
 
 try:
     back_row = setup_gallery_data()
-    setup_rider_grab()
     describe_level()
     if not PROBE:
         setup_level(back_row)
